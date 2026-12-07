@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="A new Flutter project.">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="docs_date_reminder">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Document Reminder</title>
+  <link rel="manifest" href="manifest.json">
+
+  <script>
+    // ─── Secure encrypted IndexedDB store ────────────────────────────
+    // Key never leaves the browser. Created with extractable:false so
+    // even malicious JS in this page cannot read the raw bytes.
+    (function() {
+      const DB_NAME = 'docs_secure_v1';
+      const STORE = 'documents';
+      const META = 'meta';
+      const KEY_ID = 'master_key';
+
+      function openDb() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+            if (!db.objectStoreNames.contains(META))  db.createObjectStore(META);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function getOrCreateKey() {
+        const db = await openDb();
+        const existing = await new Promise((res, rej) => {
+          const t = db.transaction(META, 'readonly');
+          const r = t.objectStore(META).get(KEY_ID);
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => rej(r.error);
+        });
+        if (existing) return existing;
+        const key = await crypto.subtle.generateKey(
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+        await new Promise((res, rej) => {
+          const t = db.transaction(META, 'readwrite');
+          const r = t.objectStore(META).put(key, KEY_ID);
+          r.onsuccess = () => res();
+          r.onerror = () => rej(r.error);
+        });
+        return key;
+      }
+
+      async function encJson(obj) {
+        const key = await getOrCreateKey();
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const data = new TextEncoder().encode(JSON.stringify(obj));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+        const blob = new Uint8Array(iv.length + ct.byteLength);
+        blob.set(iv, 0);
+        blob.set(new Uint8Array(ct), iv.length);
+        return blob;
+      }
+
+      async function decJson(blob) {
+        const key = await getOrCreateKey();
+        const iv = blob.slice(0, 12);
+        const ct = blob.slice(12);
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+        return JSON.parse(new TextDecoder().decode(plain));
+      }
+
+      window.secureDb = {
+        async getAll() {
+          const db = await openDb();
+          return new Promise((res, rej) => {
+            const t = db.transaction(STORE, 'readonly');
+            const r = t.objectStore(STORE).getAll();
+            r.onsuccess = async () => {
+              const out = [];
+              for (const row of r.result) {
+                try { out.push(await decJson(row.blob)); } catch (e) {}
+              }
+              res(JSON.stringify(out));
+            };
+            r.onerror = () => rej(r.error);
+          });
+        },
+        async put(id, jsonStr) {
+          const db = await openDb();
+          const blob = await encJson(JSON.parse(jsonStr));
+          return new Promise((res, rej) => {
+            const t = db.transaction(STORE, 'readwrite');
+            const r = t.objectStore(STORE).put({ id, blob });
+            r.onsuccess = () => res();
+            r.onerror = () => rej(r.error);
+          });
+        },
+        async remove(id) {
+          const db = await openDb();
+          return new Promise((res, rej) => {
+            const t = db.transaction(STORE, 'readwrite');
+            const r = t.objectStore(STORE).delete(id);
+            r.onsuccess = () => res();
+            r.onerror = () => rej(r.error);
+          });
+        },
+      };
+    })();
+  </script>
+  <script src="tesseract.min.js"></script>
+  <script>
+    window.runOcr = async function(imageDataUrl) {
+      try {
+        const base = new URL('.', window.location.href).href;
+        const worker = await Tesseract.createWorker('eng', 1, {
+          workerPath: base + 'tesseract-worker.min.js',
+          corePath: base,
+          langPath: base + 'tessdata',
+          logger: m => console.log('[tess]', m),
+        });
+        const { data: { text } } = await worker.recognize(imageDataUrl);
+        await worker.terminate();
+        return text;
+      } catch (e) {
+        console.error('Tesseract error:', e);
+        return 'OCR_ERROR:' + (e.message || e.toString());
+      }
+    };
+  </script>
+</head>
+<body>
+  <!--
+    You can customize the "flutter_bootstrap.js" script.
+    This is useful to provide a custom configuration to the Flutter loader
+    or to give the user feedback during the initialization process.
+
+    For more details:
+    * https://docs.flutter.dev/platform-integration/web/initialization
+  -->
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

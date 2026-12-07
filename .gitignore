@@ -1,0 +1,15 @@
+# build output, tool caches (incl. the Chrome profile under .dart_tool) and machine-local settings
+**/.dart_tool/
+**/build/
+**/.gradle/
+**/.kotlin/
+**/local.properties
+**/.idea/workspace.xml
+**/.idea/caches/
+.claude/settings.local.json
+**/.claude/settings.local.json
+**/key.properties
+**/*.jks
+**/*.keystore
+.env
+**/.env
